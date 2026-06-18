@@ -1,0 +1,13 @@
+API Authentication Failure
+
+Common causes:
+1. Invalid API key
+2. Expired token
+3. Missing bearer token
+4. Incorrect signature
+
+Troubleshooting:
+- Verify API key
+- Refresh token
+- Check request headers
+- Inspect server logs
