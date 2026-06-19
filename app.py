@@ -1,3 +1,7 @@
+import streamlit as st
+import time
+import json
+
 from src.rag_pipeline import RAGPipeline
 from src.persona_detector import PersonaDetector
 from src.response_generator import ResponseGenerator
@@ -5,75 +9,170 @@ from src.escalation import EscalationManager
 from src.handoff import HandoffGenerator
 
 
-def main():
-    rag = RAGPipeline()
-    persona_detector = PersonaDetector()
-    response_generator = ResponseGenerator()
-    escalation_manager = EscalationManager()
-    handoff_generator = HandoffGenerator()
+# ---------------- PAGE CONFIG (Dark mode support) ----------------
+st.set_page_config(
+    page_title="AdsparkX AI Agent",
+    page_icon="🤖",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
 
-    # Load vector database
-    rag.db = rag.db = rag.db = None
+# ---------------- INIT MODELS ----------------
+rag = RAGPipeline()
+persona_detector = PersonaDetector()
+response_generator = ResponseGenerator()
+escalation_manager = EscalationManager()
+handoff_generator = HandoffGenerator()
 
-    conversation_history = []
+# ---------------- SESSION STATE ----------------
+if "messages" not in st.session_state:
+    st.session_state.messages = []
 
-    print("=" * 60)
-    print("Adsparkx Persona-Adaptive Support Agent")
-    print("Type 'exit' to quit")
-    print("=" * 60)
+if "history" not in st.session_state:
+    st.session_state.history = []
 
-    while True:
-        query = input("\nUser: ")
 
-        if query.lower() == "exit":
-            break
+# ---------------- CSS (ChatGPT-like UI + Dark mode polish) ----------------
+st.markdown("""
+<style>
+.chat-container {
+    max-width: 900px;
+    margin: auto;
+}
 
-        conversation_history.append(f"User: {query}")
+.user-msg {
+    background-color: #DCF8C6;
+    padding: 10px;
+    border-radius: 10px;
+    margin: 5px 0;
+}
 
-        # Step 1: Detect persona
-        persona = persona_detector.detect(query)
-        print(f"\nDetected Persona: {persona}")
+.ai-msg {
+    background-color: #F1F0F0;
+    padding: 10px;
+    border-radius: 10px;
+    margin: 5px 0;
+}
 
-        # Step 2: Retrieve docs
-        retrieved_docs = rag.retrieve(query)
+/* Dark mode support */
+@media (prefers-color-scheme: dark) {
+    .ai-msg {
+        background-color: #2b2b2b;
+        color: white;
+    }
+    .user-msg {
+        background-color: #005c4b;
+        color: white;
+    }
+}
+</style>
+""", unsafe_allow_html=True)
 
-        print("\nRetrieved Sources:")
-        for doc, score in retrieved_docs:
-            source = doc.metadata.get("source", "Unknown")
-            print(f"- {source} | score={score:.4f}")
 
-        # Step 3: Generate response
-        response = response_generator.generate(
+# ---------------- TITLE ----------------
+st.title("🤖 AdsparkX ChatGPT-Style AI Support Agent")
+st.caption("RAG + Persona Detection + Escalation + Enterprise AI UI")
+
+
+# ---------------- SIDEBAR ----------------
+with st.sidebar:
+    st.header("⚙️ Controls")
+
+    if st.button("🧹 Clear Chat"):
+        st.session_state.messages = []
+        st.session_state.history = []
+        st.rerun()
+
+    # ---------------- CHAT EXPORT FEATURE ----------------
+    if st.button("📥 Download Chat"):
+        chat_data = json.dumps(st.session_state.messages, indent=2)
+
+        st.download_button(
+            label="Download JSON",
+            data=chat_data,
+            file_name="chat_history.json",
+            mime="application/json"
+        )
+
+    st.markdown("---")
+    st.write("✔ RAG Enabled")
+    st.write("✔ Persona Detection")
+    st.write("✔ Escalation System")
+
+
+# ---------------- DISPLAY CHAT HISTORY ----------------
+for msg in st.session_state.messages:
+    with st.chat_message(msg["role"]):
+        if msg["role"] == "assistant":
+            st.markdown(msg["content"], unsafe_allow_html=True)
+        else:
+            st.write(msg["content"])
+
+
+# ---------------- INPUT ----------------
+user_input = st.chat_input("Type your message...")
+
+if user_input:
+
+    # Save user message
+    st.session_state.messages.append({"role": "user", "content": user_input})
+    st.session_state.history.append(f"User: {user_input}")
+
+    with st.chat_message("user"):
+        st.write(user_input)
+
+    # ---------------- PIPELINE ----------------
+    persona = persona_detector.detect(user_input)
+    retrieved_docs = rag.retrieve(user_input)
+
+    response = response_generator.generate(
+        persona,
+        user_input,
+        retrieved_docs
+    )
+
+    # ---------------- TYPING ANIMATION ----------------
+    with st.chat_message("assistant"):
+        placeholder = st.empty()
+        typed_response = ""
+
+        for char in response:
+            typed_response += char
+            placeholder.markdown(typed_response)
+            time.sleep(0.01)   # typing speed
+
+        # ---------------- MARKDOWN SUPPORT ----------------
+        placeholder.markdown(response)
+
+        # Save assistant message
+        st.session_state.messages.append({
+            "role": "assistant",
+            "content": response
+        })
+
+        st.session_state.history.append(f"AI: {response}")
+
+        # ---------------- SOURCES ----------------
+        with st.expander("📚 Retrieved Sources"):
+            for doc, score in retrieved_docs:
+                source = doc.metadata.get("source", "Unknown")
+                st.write(f"{source} | score={score:.4f}")
+
+    # ---------------- ESCALATION ----------------
+    escalate, reason = escalation_manager.should_escalate(
+        user_input,
+        retrieved_docs
+    )
+
+    if escalate:
+        st.error("🚨 Escalation Triggered")
+
+        summary = handoff_generator.generate(
             persona,
-            query,
-            retrieved_docs
+            user_input,
+            retrieved_docs,
+            st.session_state.history
         )
 
-        print("\nAI Response:")
-        print(response)
-
-        conversation_history.append(f"AI: {response}")
-
-        # Step 4: Check escalation
-        escalate, reason = escalation_manager.should_escalate(
-            query,
-            retrieved_docs
-        )
-
-        if escalate:
-            print("\nESCALATION REQUIRED")
-            print(f"Reason: {reason}")
-
-            summary = handoff_generator.generate(
-                persona,
-                query,
-                retrieved_docs,
-                conversation_history
-            )
-
-            print("\nHandoff Summary:")
-            print(summary)
-
-
-if __name__ == "__main__":
-    main()
+        with st.expander("📄 Handoff Summary"):
+            st.write(summary)
